@@ -17,6 +17,8 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbManager;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Handler;
@@ -41,7 +43,8 @@ public class SDLControllerManager
                                                 int vendor_id, int product_id,
                                                 int button_mask,
                                                 int naxes, int axis_mask, int nhats, boolean can_rumble, boolean has_rgb_led,
-                                                boolean has_accelerometer, boolean has_gyroscope);
+                                                boolean has_accelerometer, boolean has_gyroscope,
+                                                boolean is_usb);
     static native void nativeRemoveJoystick(int device_id);
     static native void nativeAddHaptic(int device_id, String name);
     static native void nativeRemoveHaptic(int device_id);
@@ -226,6 +229,7 @@ class SDLJoystickHandler {
         Sensor gyroscopeSensor;
         volatile boolean sensorsRequested;
         boolean sensorsEnabled;
+        boolean gyroscopeRegistered;
     }
     static class RangeComparator implements Comparator<InputDevice.MotionRange> {
         @Override
@@ -428,7 +432,7 @@ class SDLJoystickHandler {
         SDLControllerManager.nativeAddJoystick(joystick.device_id, joystick.name, joystick.desc,
                 getVendorId(joystickDevice), getProductId(joystickDevice),
                 getButtonMask(joystickDevice), joystick.axes.size(), getAxisMask(joystick.axes), joystick.hats.size()/2, can_rumble, has_rgb_led,
-                has_accelerometer, has_gyroscope);
+                has_accelerometer, has_gyroscope, isUSBDevice(joystickDevice));
     }
 
     void deviceRemoved(int device_id) {
@@ -498,6 +502,7 @@ class SDLJoystickHandler {
         " System Control",
         " Keyboard",
         " Mouse",
+        " Touchpad",
     };
 
     String getJoystickName(InputDevice joystickDevice) {
@@ -536,6 +541,36 @@ class SDLJoystickHandler {
 
     int getVendorId(InputDevice joystickDevice) {
         return joystickDevice.getVendorId();
+    }
+
+    boolean isUSBDevice(InputDevice joystickDevice) {
+        if (joystickDevice.isVirtual()) {
+            return false;
+        }
+
+        if (Build.VERSION.SDK_INT >= 29 /* Android 10.0 (Q) */ && !joystickDevice.isExternal()) {
+            return true;
+        }
+
+        int vendor_id = joystickDevice.getVendorId();
+        int product_id = joystickDevice.getProductId();
+        if (vendor_id == 0 && product_id == 0) {
+            return false;
+        }
+
+        try {
+            UsbManager usbManager = (UsbManager) SDL.getContext().getSystemService(Context.USB_SERVICE);
+            if (usbManager != null) {
+                for (UsbDevice usbDevice : usbManager.getDeviceList().values()) {
+                    if (usbDevice.getVendorId() == vendor_id && usbDevice.getProductId() == product_id) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // We can't see USB devices
+        }
+        return false;
     }
 
     static boolean isGenericAxis(int axis) {
@@ -734,18 +769,47 @@ class SDLJoystickHandler {
                         SDLSensorManager.registerListener(joystick.sensorManager, joystick.sensorListener, joystick.accelerometerSensor, SensorManager.SENSOR_DELAY_GAME);
                     }
                     if (joystick.gyroscopeSensor != null) {
-                        SDLSensorManager.registerListener(joystick.sensorManager, joystick.sensorListener, joystick.gyroscopeSensor, SensorManager.SENSOR_DELAY_GAME);
+                        if (joystick.accelerometerSensor != null) {
+                            // Enabling a sensor can change the input device on some devices, and if that change
+                            // is delivered while we're registering another sensor, InputDeviceSensorManager
+                            // deadlocks (its sensor lock and the InputManagerGlobal device lock are taken in
+                            // opposite orders). Register the gyroscope separately, once input devices settle.
+                            mHandler.postDelayed(new Runnable() {
+                                @Override
+                                public void run() {
+                                    postWhenInputDevicesSettle(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            registerGyroscope(device_id);
+                                        }
+                                    });
+                                }
+                            }, INPUT_DEVICE_SETTLE_TIME_MS);
+                        } else {
+                            registerGyroscope(device_id);
+                        }
                     }
                 } else {
                     if (joystick.accelerometerSensor != null) {
                         SDLSensorManager.unregisterListener(joystick.sensorManager, joystick.sensorListener, joystick.accelerometerSensor);
                     }
-                    if (joystick.gyroscopeSensor != null) {
+                    if (joystick.gyroscopeSensor != null && joystick.gyroscopeRegistered) {
                         SDLSensorManager.unregisterListener(joystick.sensorManager, joystick.sensorListener, joystick.gyroscopeSensor);
+                        joystick.gyroscopeRegistered = false;
                     }
                 }
             }
         });
+    }
+
+    private void registerGyroscope(int device_id) {
+        SDLJoystick joystick = getJoystick(device_id);
+        if (joystick == null || !joystick.sensorsEnabled || joystick.gyroscopeRegistered) {
+            // The sensors were disabled or the joystick was removed in the meantime
+            return;
+        }
+        SDLSensorManager.registerListener(joystick.sensorManager, joystick.sensorListener, joystick.gyroscopeSensor, SensorManager.SENSOR_DELAY_GAME);
+        joystick.gyroscopeRegistered = true;
     }
 }
 
