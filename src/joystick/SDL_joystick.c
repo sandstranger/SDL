@@ -499,6 +499,7 @@ static Uint32 initial_flightstick_devices[] = {
     MAKE_VIDPID(0x0583, 0xb012), // Padix Wireless MetalStrike
     MAKE_VIDPID(0x0583, 0xb013), // Padix USB Wireless 2.4GHZ
     MAKE_VIDPID(0x0738, 0x2221), // Saitek Pro Flight X-56 Rhino Stick
+    MAKE_VIDPID(0x0738, 0x2237), // Mad Catz V.1 Stick
     MAKE_VIDPID(0x10f5, 0x7084), // Turtle Beach VelocityOne
     MAKE_VIDPID(0x231d, 0x0126), // Gunfighter Mk.III 'Space Combat Edition' (right)
     MAKE_VIDPID(0x231d, 0x0127), // Gunfighter Mk.III 'Space Combat Edition' (left)
@@ -901,6 +902,7 @@ SDL_JoystickDevice *SDL_CreateJoystickDevice(SDL_JoystickDriver *driver, size_t 
     device->driver = driver;
     device->player_index = -1;
     device->steam_virtual_gamepad_slot = -1;
+    device->system_guide_button = -1;
     return device;
 }
 
@@ -1036,16 +1038,15 @@ static bool SDL_DevicesMatch(SDL_JoystickDevice *a, SDL_JoystickDevice *b)
     return false;
 }
 
-static bool SDL_DeviceHidden(SDL_JoystickDevice *device, SDL_JoystickDevice *devices)
+static SDL_JoystickDevice *SDL_DeviceHidden(SDL_JoystickDevice *device, SDL_JoystickDevice *devices)
 {
     // Check to see whether this device is hidden by a higher priority driver
-    while (devices->driver != device->driver) {
-        if (SDL_DevicesMatch(device, devices)) {
-            return true;
+    for (SDL_JoystickDevice *candidate = devices; candidate->driver != device->driver; candidate = candidate->next) {
+        if (SDL_DevicesMatch(device, candidate)) {
+            return candidate;
         }
-        devices = devices->next;
     }
-    return false;
+    return NULL;
 }
 
 static SDL_JoystickDevice *SDL_RemoveHiddenDevices(SDL_JoystickDevice *devices)
@@ -1054,8 +1055,15 @@ static SDL_JoystickDevice *SDL_RemoveHiddenDevices(SDL_JoystickDevice *devices)
     SDL_JoystickDevice *prev = NULL;
     while (device) {
         SDL_JoystickDevice *next = device->next;
-
-        if (SDL_DeviceHidden(device, devices)) {
+        SDL_JoystickDevice *hiding = SDL_DeviceHidden(device, devices);
+        if (hiding) {
+#if defined(SDL_JOYSTICK_HIDAPI) && defined(SDL_JOYSTICK_MFI)
+            if (hiding->driver == &SDL_HIDAPI_JoystickDriver &&
+                device->driver == &SDL_IOS_JoystickDriver) {
+                // The existing device hid a GCController and the system is managing the guide button
+                hiding->system_guide_button = SDL_GAMEPAD_BUTTON_GUIDE;
+            }
+#endif
             SDL_DestroyJoystickDevice(device);
             if (prev) {
                 prev->next = next;
@@ -1157,6 +1165,14 @@ static void SDL_ProcessPendingJoystickDevices(SDL_JoystickDevice *pending_device
             if (device) {
                 // Copy any updated state from the new device
                 old->initializing = device->initializing;
+                if (old->system_guide_button != device->system_guide_button) {
+                    old->system_guide_button = device->system_guide_button;
+                    for (SDL_Joystick *joystick = SDL_joysticks; joystick; joystick = joystick->next) {
+                        if (joystick->instance_id == old->instance_id) {
+                            joystick->system_guide_button = old->system_guide_button;
+                        }
+                    }
+                }
                 SDL_DestroyJoystickDevice(device);
                 keep = true;
             } else {
@@ -2285,6 +2301,7 @@ SDL_Joystick *SDL_OpenJoystick(SDL_JoystickID instance_id)
 #ifdef SDL_JOYSTICK_VIRTUAL
     joystick->is_virtual = (driver == &SDL_VIRTUAL_JoystickDriver);
 #endif
+    joystick->system_guide_button = device->system_guide_button;
 
     // Set the default connection state from the bus, drivers can override this in Open()
     Uint16 bus = SDL_GetJoystickGUIDBus(device->guid);
@@ -3817,6 +3834,15 @@ void SDL_SendJoystickHat(Uint64 timestamp, SDL_Joystick *joystick, Uint8 hat, Ui
     }
 }
 
+static bool SDL_SystemGuideButtonAvailable(void)
+{
+#if defined(SDL_PLATFORM_MACOS) && defined(SDL_JOYSTICK_MFI)
+    return MAC_SystemGuideButtonAvailable();
+#else
+    return true;
+#endif
+}
+
 void SDL_SendJoystickButton(Uint64 timestamp, SDL_Joystick *joystick, Uint8 button, bool down)
 {
     SDL_AssertJoysticksLocked();
@@ -3852,6 +3878,12 @@ void SDL_SendJoystickButton(Uint64 timestamp, SDL_Joystick *joystick, Uint8 butt
      * release. */
     if (SDL_PrivateJoystickShouldIgnoreEvent()) {
         if (down) {
+            return;
+        }
+    }
+
+    if (button == joystick->system_guide_button) {
+        if (down && !SDL_SystemGuideButtonAvailable()) {
             return;
         }
     }
@@ -4561,6 +4593,45 @@ SDL_JoystickType SDL_GetJoystickTypeForXInputSubType(SDL_XInputSubType subtype) 
         return SDL_JOYSTICK_TYPE_GAMEPAD;
     case SDL_XINPUT_SUBTYPE_TURNTABLE:
         return SDL_JOYSTICK_TYPE_GAMEPAD;
+    default:
+        return SDL_JOYSTICK_TYPE_UNKNOWN;
+    }
+}
+
+SDL_JoystickType SDL_GetJoystickTypeForSantrollerSubType(SDL_SantrollerSubType santroller_type) {
+    switch (santroller_type) {
+    case SDL_SANTROLLER_SUBTYPE_BEATMANIA:
+    case SDL_SANTROLLER_SUBTYPE_POP_N_MUSIC:
+    case SDL_SANTROLLER_SUBTYPE_PROJECT_DIVA:
+        return SDL_JOYSTICK_TYPE_ARCADE_PAD;
+    case SDL_SANTROLLER_SUBTYPE_PRO_KEYS:
+    case SDL_SANTROLLER_SUBTYPE_KEYBOARDMANIA:
+        return SDL_JOYSTICK_TYPE_GAMEPAD;
+    case SDL_SANTROLLER_SUBTYPE_DJMAX:
+    case SDL_SANTROLLER_SUBTYPE_DJ_HERO_TURNTABLE:
+        return SDL_JOYSTICK_TYPE_GAMEPAD;
+    case SDL_SANTROLLER_SUBTYPE_GAMEPAD:
+    case SDL_SANTROLLER_SUBTYPE_STAGE_KIT:
+        return SDL_JOYSTICK_TYPE_GAMEPAD;
+    case SDL_SANTROLLER_SUBTYPE_DANCEPAD:
+        return SDL_JOYSTICK_TYPE_DANCE_PAD;
+    case SDL_SANTROLLER_SUBTYPE_WHEEL:
+        return SDL_JOYSTICK_TYPE_WHEEL;
+    case SDL_SANTROLLER_SUBTYPE_POWER_GIG_GUITAR:
+    case SDL_SANTROLLER_SUBTYPE_ROCK_REVOLUTION_GUITAR:
+    case SDL_SANTROLLER_SUBTYPE_GUITAR_HERO_GUITAR:
+    case SDL_SANTROLLER_SUBTYPE_ROCK_BAND_GUITAR:
+    case SDL_SANTROLLER_SUBTYPE_LIVE_GUITAR:
+    case SDL_SANTROLLER_SUBTYPE_PRO_GUITAR_MUSTANG:
+    case SDL_SANTROLLER_SUBTYPE_PRO_GUITAR_SQUIER:
+    case SDL_SANTROLLER_SUBTYPE_GUITAR_FREAKS:
+        return SDL_JOYSTICK_TYPE_GUITAR;
+    case SDL_SANTROLLER_SUBTYPE_TAIKO:
+    case SDL_SANTROLLER_SUBTYPE_GUITAR_HERO_DRUMS:
+    case SDL_SANTROLLER_SUBTYPE_ROCK_BAND_DRUMS:
+    case SDL_SANTROLLER_SUBTYPE_POWER_GIG_DRUM:
+    case SDL_SANTROLLER_SUBTYPE_DRUMMANIA:
+        return SDL_JOYSTICK_TYPE_DRUM_KIT;
     default:
         return SDL_JOYSTICK_TYPE_UNKNOWN;
     }
