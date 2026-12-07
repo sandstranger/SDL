@@ -1329,3 +1329,8 @@ _SDL_IsGooglePlayOnPC
 _SDL_SetWindowMousePassthrough
 _SDL_WGPU_CreateSurface
 _SDL_WGPU_DestroySurface
+_SDL_SetTrayMenuOpenCallback
+_SDL_SetTrayVisible
+_SDL_GetTrayVisible
+_SDL_ShowTrayMenu
+_SDL_GetTrayIconRect
