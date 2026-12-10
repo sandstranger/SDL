@@ -352,6 +352,16 @@ public class SDLActivity extends AppCompatActivity implements View.OnSystemUiVis
     }
 
     /**
+     * This method is called by SDL before starting the native application thread.
+     * It can be overridden to give that thread (SDLThread, where SDL_main runs) a stack of its own size,
+     * for applications written for desktop stacks (8 MB on Linux, often more on Windows).
+     * @return the stack size in bytes; 0 (the default) keeps the system's, about 1 MB.
+     */
+    protected long getMainThreadStackSize() {
+        return 0;
+    }
+
+    /**
      * This method returns the SDL_INIT_* subsystems this activity should set up on the Java side.
      * It can be overridden to skip the surface/layout creation, device listener and input event
      * routing for unused subsystems. Manager JNI setup always follows the subsystems compiled
@@ -970,7 +980,8 @@ public class SDLActivity extends AppCompatActivity implements View.OnSystemUiVis
             if (readyToRun) {
                 if (mSDLThread == null) {
                     // This is the entry point to the C app.
-                    mSDLThread = new Thread(new SDLMain(), "SDLThread");
+                    mSDLThread = new Thread(null, new SDLMain(), "SDLThread",
+                            mSingleton != null ? mSingleton.getMainThreadStackSize() : 0);
                     mSDLThread.start();
 
                     // No nativeResume(), don't signal Android_ResumeSem
