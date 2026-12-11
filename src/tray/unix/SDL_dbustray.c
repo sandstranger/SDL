@@ -71,6 +71,10 @@ typedef struct SDL_TrayEntryDBus
     SDL_TrayMenu *sub_menu;
 } SDL_TrayEntryDBus;
 
+// The panel sends a token before an activation or menu click, so that a window raised in response is allowed to take focus.
+static char *SDL_tray_activation_token;
+static Uint64 SDL_tray_activation_token_time;
+
 #define SNI_INTERFACE         "org.kde.StatusNotifierItem"
 #define SNI_WATCHER_SERVICE   "org.kde.StatusNotifierWatcher"
 #define SNI_WATCHER_PATH      "/StatusNotifierWatcher"
@@ -106,6 +110,11 @@ static void DestroyTrayIcons(SDL_TrayDBus *tray_dbus)
 
 static void SetTrayIcons(SDL_TrayDBus *tray_dbus, SDL_Surface *icon)
 {
+    // Panels pick the closest size so make sure the sizes they use are available
+    static const int standard_icon_sizes[] = {
+        16, 22, 24, 32, 48
+    };
+
     DestroyTrayIcons(tray_dbus);
 
     if (!icon) {
@@ -118,12 +127,49 @@ static void SetTrayIcons(SDL_TrayDBus *tray_dbus, SDL_Surface *icon)
         return;
     }
 
-    tray_dbus->icons = (SDL_Surface **)SDL_calloc(num_icons, sizeof(*tray_dbus->icons));
+    tray_dbus->icons = (SDL_Surface **)SDL_calloc(num_icons + SDL_arraysize(standard_icon_sizes), sizeof(*tray_dbus->icons));
     if (tray_dbus->icons) {
         for (int i = 0; i < num_icons; ++i) {
             SDL_Surface *converted = SDL_ConvertSurface(icons[i], SDL_PIXELFORMAT_ARGB32);
             if (converted) {
                 tray_dbus->icons[tray_dbus->num_icons++] = converted;
+            }
+        }
+
+        for (int i = 0; i < SDL_arraysize(standard_icon_sizes); ++i) {
+            int size = standard_icon_sizes[i];
+
+            // Scale down from the smallest image at least this big, unless this size is already available
+            SDL_Surface *source = NULL;
+            for (int j = 0; j < num_icons; ++j) {
+                if (icons[j]->h == size) {
+                    source = NULL;
+                    break;
+                }
+                if (icons[j]->h > size && (!source || icons[j]->h < source->h)) {
+                    source = icons[j];
+                }
+            }
+            if (!source) {
+                continue;
+            }
+
+            int width = (int)SDL_roundf((float)(source->w * size) / source->h);
+            if (width < 1) {
+                width = 1;
+            }
+            int height = size;
+            SDL_Surface *scaled = SDL_ScaleSurface(source, width, height, SDL_SCALEMODE_LINEAR);
+            if (scaled) {
+                if (scaled->format == SDL_PIXELFORMAT_ARGB32) {
+                    tray_dbus->icons[tray_dbus->num_icons++] = scaled;
+                } else {
+                    SDL_Surface *converted = SDL_ConvertSurface(scaled, SDL_PIXELFORMAT_ARGB32);
+                    if (converted) {
+                        tray_dbus->icons[tray_dbus->num_icons++] = converted;
+                    }
+                    SDL_DestroySurface(scaled);
+                }
             }
         }
     }
@@ -475,6 +521,61 @@ static DBusHandlerResult TrayWatcherFilter(DBusConnection *connection, DBusMessa
     return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
 }
 
+static bool TrayCanUseActivationToken(void)
+{
+    const char *video_driver = SDL_GetCurrentVideoDriver();
+    if (video_driver && SDL_strcmp(video_driver, "wayland") == 0) {
+        // We might handle this activation token by raising a window
+        // FIXME: Is there a better way to know whether we'll use it?
+        return true;
+    }
+    return false;
+}
+
+static DBusHandlerResult TrayHandleActivationToken(SDL_TrayDBus *tray_dbus, SDL_TrayDriverDBus *driver, DBusMessage *msg)
+{
+    DBusMessage *reply;
+    DBusError err;
+    const char *token;
+
+    // Some panels will show a busy cursor while the token is outstanding, so only accept it if we can use it
+    if (!TrayCanUseActivationToken()) {
+        return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+    }
+
+    if (SDL_tray_activation_token) {
+        SDL_free(SDL_tray_activation_token);
+        SDL_tray_activation_token = NULL;
+    }
+
+    driver->dbus->error_init(&err);
+    if (driver->dbus->message_get_args(msg, &err, DBUS_TYPE_STRING, &token, DBUS_TYPE_INVALID)) {
+        SDL_tray_activation_token = SDL_strdup(token);
+        SDL_tray_activation_token_time = SDL_GetTicks();
+    } else {
+        driver->dbus->error_free(&err);
+    }
+
+    reply = driver->dbus->message_new_method_return(msg);
+    driver->dbus->connection_send(tray_dbus->connection, reply, NULL);
+    driver->dbus->message_unref(reply);
+    return DBUS_HANDLER_RESULT_HANDLED;
+}
+
+const char *SDL_GetTrayActivationToken(void)
+{
+    const char *token = NULL;
+
+    if (SDL_tray_activation_token_time) {
+        const int ACTIVATION_TOKEN_LIFETIME = 1000;
+        if (SDL_GetTicks() <= (SDL_tray_activation_token_time + ACTIVATION_TOKEN_LIFETIME)) {
+            token = SDL_tray_activation_token;
+        }
+        SDL_tray_activation_token_time = 0;
+    }
+    return token;
+}
+
 static DBusHandlerResult TrayMessageHandler(DBusConnection *connection, DBusMessage *msg, void *user_data)
 {
     SDL_Tray *tray;
@@ -502,6 +603,8 @@ static DBusHandlerResult TrayMessageHandler(DBusConnection *connection, DBusMess
         return TrayHandleActivate(tray, tray_dbus, driver, msg, tray_dbus->activate_cb);
     } else if (driver->dbus->message_is_method_call(msg, SNI_INTERFACE, "SecondaryActivate")) {
         return TrayHandleActivate(tray, tray_dbus, driver, msg, tray_dbus->secondary_activate_cb);
+    } else if (driver->dbus->message_is_method_call(msg, SNI_INTERFACE, "ProvideXdgActivationToken")) {
+        return TrayHandleActivationToken(tray_dbus, driver, msg);
     } else if (driver->dbus->message_is_method_call(msg, SNI_INTERFACE, "Scroll")) {
         DBusError err;
         char *orientation;
@@ -612,6 +715,7 @@ SDL_Tray *CreateTray(SDL_TrayDriver *driver, SDL_PropertiesID props)
 
     /* Create object */
     object_path = SNI_OBJECT_PATH;
+    SDL_zero(vtable);
     vtable.message_function = TrayMessageHandler;
     bool_status = dbus_driver->dbus->connection_try_register_object_path(tray_dbus->connection, object_path, &vtable, tray, &err);
     if (dbus_driver->dbus->error_is_set(&err)) {
@@ -655,7 +759,13 @@ SDL_Tray *CreateTray(SDL_TrayDriver *driver, SDL_PropertiesID props)
 
 void DestroyDriver(SDL_TrayDriver *driver)
 {
+    if (SDL_tray_activation_token) {
+        SDL_free(SDL_tray_activation_token);
+        SDL_tray_activation_token = NULL;
+    }
+
     SDL_DBus_Quit();
+    SDL_free(driver->internal);
     SDL_free(driver);
 }
 

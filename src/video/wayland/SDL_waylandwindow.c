@@ -29,6 +29,7 @@
 #include "../../events/SDL_events_c.h"
 #include "../../core/unix/SDL_appid.h"
 #include "../../notification/SDL_notification_c.h"
+#include "../../tray/SDL_tray_utils.h"
 #include "../SDL_egl_c.h"
 #include "SDL_waylandevents_c.h"
 #include "SDL_waylandmouse.h"
@@ -2769,7 +2770,7 @@ void Wayland_RaiseWindow(SDL_VideoDevice *_this, SDL_Window *window)
 
     if (viddata->activation_manager) {
         /* Check for an activation token: first from the envvar, then from the
-         * notification system.
+         * notification system, then from the tray.
          *
          * The unsafe getenv/unsetenv must be used here, as the token envvar may
          * have been set via an out-of-band mechanism at some point after startup,
@@ -2781,6 +2782,9 @@ void Wayland_RaiseWindow(SDL_VideoDevice *_this, SDL_Window *window)
         const char *activation_token = SDL_getenv_unsafe("XDG_ACTIVATION_TOKEN");
         if (!activation_token) {
             activation_token = SDL_GetNotificationActivationToken();
+        }
+        if (!activation_token) {
+            activation_token = SDL_GetTrayActivationToken();
         }
         if (activation_token) {
             xdg_activation_v1_activate(viddata->activation_manager, activation_token, wind->surface);
@@ -3636,21 +3640,9 @@ bool Wayland_SetWindowIcon(SDL_VideoDevice *_this, SDL_Window *window, SDL_Surfa
                 continue;
             }
 
-            if (surface->format != SDL_PIXELFORMAT_ARGB8888) {
-                surface = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_ARGB8888);
-                if (!surface) {
-                    SDL_SetError("wayland: failed to convert the icon image to ARGB8888 format");
-                    goto failure_cleanup;
-                }
-            }
-
             void *buffer_mem;
             struct wl_buffer *buffer = Wayland_AllocBufferFromPool(shm_pool, level_size, level_size, &buffer_mem);
             if (!buffer) {
-                // Clean up the temporary conversion surface.
-                if (surface != images[i]) {
-                    SDL_DestroySurface(surface);
-                }
                 SDL_SetError("wayland: failed to allocate a wl_buffer for the icon");
                 goto failure_cleanup;
             }
@@ -3670,11 +3662,6 @@ bool Wayland_SetWindowIcon(SDL_VideoDevice *_this, SDL_Window *window, SDL_Surfa
                                  SDL_PIXELFORMAT_ARGB8888, buffer_mem, level_size * 4, true);
 
             xdg_toplevel_icon_v1_add_buffer(wind->xdg_toplevel_icon_v1, buffer, scale);
-
-            // Clean up the temporary conversion surface.
-            if (surface != images[i]) {
-                SDL_DestroySurface(surface);
-            }
         }
 
         Wayland_ReleaseSHMPool(shm_pool);

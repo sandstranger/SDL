@@ -21,22 +21,30 @@
  * This program creates two system tray icons to demonstrate and test the
  * SDL tray API:
  *
- * 1. Control tray (sdl-test_round.png) - Provides a menu to:
+ * 1. Control tray (a generated icon showing its size, with alternate images
+ *    from 16x16 to 256x256, so you can see which size the platform uses) -
+ *    Logs when its menu is opened and closed, and provides a menu to:
  *    - Quit: Exit the application
  *    - Destroy trays: Remove both tray icons and show the window
  *    - Hide/Show window: Toggle the window visibility
+ *    - Raise window: Show the window if it's hidden, otherwise raise it
  *    - Change icon: Change the example tray's icon via file dialog
+ *    - Show/Hide secondary tray icon: Toggle the example tray's visibility
  *    - Create button/checkbox/submenu/separator: Add menu items to the
  *      example tray, demonstrating dynamic menu construction
  *
- * 2. Example tray (speaker.png) - A target tray that can be manipulated
- *    through the control tray's menu. Menu items created here can be
- *    enabled, disabled, checked, unchecked, or removed via submenus that
- *    appear in the control tray. This tray is created with
- *    SDL_CreateTrayWithProperties to demonstrate click callbacks:
- *    - Left click: Logs a message and shows the menu (returns true)
- *    - Right click: Logs a message and suppresses the menu (returns false)
- *    - Middle click: Logs a message (menu never shows for middle click)
+ * 2. Example tray (sdl-test_round.png) - A target tray that can be
+ *    manipulated through the control tray's menu. Menu items created here
+ *    can be enabled, disabled, checked, unchecked, or removed via submenus
+ *    that appear in the control tray. This tray is created with
+ *    SDL_CreateTrayWithProperties to demonstrate activation callbacks,
+ *    which replace showing the menu:
+ *    - Activate (usually left click): Logs the position and icon rect, then
+ *      shows the menu with SDL_ShowTrayMenu()
+ *    - Context menu (usually right click): Logs the position, the menu isn't
+ *      shown
+ *    - Secondary activate (usually middle click): Logs the position, then
+ *      shows or raises the window like "Raise window"
  *
  * Window behavior:
  * - Closing the window (X button) hides it to the tray rather than exiting
@@ -44,6 +52,11 @@
  * - If trays are destroyed while the window is hidden, it is shown first
  * - If trays are destroyed, closing the window exits the application
  */
+
+static bool trays_destroyed = false;
+static SDL_Window *window = NULL;
+static SDL_Renderer *renderer = NULL;
+static SDL_TrayEntry *entry_toggle = NULL;
 
 static void SDLCALL tray_quit(void *ptr, SDL_TrayEntry *entry)
 {
@@ -72,6 +85,25 @@ static void print_tray_icon_rect(SDL_Tray *tray)
     }
 }
 
+static void raise_window(void)
+{
+    if (SDL_GetWindowFlags(window) & SDL_WINDOW_HIDDEN) {
+        SDL_Log("Showing window");
+        SDL_ShowWindow(window);
+        SDL_SetTrayEntryLabel(entry_toggle, "Hide window");
+    } else {
+        SDL_Log("Raising window");
+        if (!SDL_RaiseWindow(window)) {
+            SDL_Log("Couldn't raise window: %s", SDL_GetError());
+        }
+    }
+}
+
+static void SDLCALL tray_raise(void *ptr, SDL_TrayEntry *entry)
+{
+    raise_window();
+}
+
 static void SDLCALL tray2_activate(void *userdata, SDL_Tray *tray, const SDL_FPoint *position)
 {
     SDL_Log("Example tray activated (showing menu):");
@@ -92,6 +124,7 @@ static void SDLCALL tray2_secondary_activate(void *userdata, SDL_Tray *tray, con
 {
     SDL_Log("Example tray secondary activation:");
     print_click_info(position);
+    raise_window();
 }
 
 static void SDLCALL tray_menu_open(void *ptr, SDL_TrayMenu *menu, bool open)
@@ -112,11 +145,6 @@ static void SDLCALL change_vis_hide(void *ptr, SDL_TrayEntry *entry)
         SDL_Log("Couldn't hide tray: %s", SDL_GetError());
     }
 }
-
-static bool trays_destroyed = false;
-static SDL_Window *window = NULL;
-static SDL_Renderer *renderer = NULL;
-static SDL_TrayEntry *entry_toggle = NULL;
 
 static void SDLCALL tray_close(void *ptr, SDL_TrayEntry *entry)
 {
@@ -753,6 +781,11 @@ int main(int argc, char **argv)
     CHECK(entry_toggle);
 
     SDL_SetTrayEntryCallback(entry_toggle, toggle_window, NULL);
+
+    SDL_TrayEntry *entry_raise = SDL_InsertTrayEntryAt(menu, -1, "Raise window", SDL_TRAYENTRY_BUTTON);
+    CHECK(entry_raise);
+
+    SDL_SetTrayEntryCallback(entry_raise, tray_raise, NULL);
 
     SDL_InsertTrayEntryAt(menu, -1, NULL, 0);
 
