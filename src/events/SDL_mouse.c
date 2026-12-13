@@ -575,6 +575,25 @@ void SDL_ResetMouse(void)
 }
 #endif // 0
 
+// Clamp a position to the window bounds, keeping fractional positions in the last pixel
+static void ClampMousePositionToWindow(SDL_Window *window, float *x, float *y)
+{
+    if (window->w > 0) {
+        if (*x < 0.0f) {
+            *x = 0.0f;
+        } else if (*x >= (float)window->w) {
+            *x = (float)(window->w - 1);
+        }
+    }
+    if (window->h > 0) {
+        if (*y < 0.0f) {
+            *y = 0.0f;
+        } else if (*y >= (float)window->h) {
+            *y = (float)(window->h - 1);
+        }
+    }
+}
+
 void SDL_SetMouseFocus(SDL_Window *window)
 {
     SDL_Mouse *mouse = SDL_GetMouse();
@@ -613,6 +632,11 @@ void SDL_SetMouseFocus(SDL_Window *window)
 
     // Update cursor visibility
     SDL_RedrawCursor();
+
+    if (window && SDL_WindowsCantLoseFocus()) {
+        // The mouse may have been left outside by a previous, larger window
+        SDL_ConstrainMouseToWindow(window);
+    }
 }
 
 bool SDL_MousePositionInWindow(SDL_Window *window, float x, float y)
@@ -672,6 +696,12 @@ void SDL_SendMouseMotion(Uint64 timestamp, SDL_Window *window, SDL_MouseID mouse
 
     if (window && !relative) {
         SDL_Mouse *mouse = SDL_GetMouse();
+
+        // If the mouse can't leave the window, keep it inside instead of losing focus
+        if (SDL_WindowsCantLoseFocus()) {
+            ClampMousePositionToWindow(window, &x, &y);
+        }
+
         if (!SDL_UpdateMouseFocus(window, x, y, SDL_GetMouseButtonState(mouse, mouseID, true), (mouseID != SDL_TOUCH_MOUSEID && mouseID != SDL_PEN_MOUSEID))) {
             return;
         }
@@ -703,6 +733,17 @@ void SDL_SendMouseWarp(Uint64 timestamp, SDL_Window *window, SDL_MouseID mouseID
     }
 
     SDL_SendMouseMotion(timestamp, window, mouseID, false, x, y);
+}
+
+void SDL_ConstrainMouseToWindow(SDL_Window *window)
+{
+    SDL_Mouse *mouse = SDL_GetMouse();
+    float x = mouse->x;
+    float y = mouse->y;
+    ClampMousePositionToWindow(window, &x, &y);
+    if (x != mouse->x || y != mouse->y) {
+        SDL_PerformWarpMouseInWindow(window, x, y, false);
+    }
 }
 
 static void ConstrainMousePosition(SDL_Mouse *mouse, SDL_Window *window, float *x, float *y)
@@ -1381,6 +1422,11 @@ void SDL_PerformWarpMouseInWindow(SDL_Window *window, float x, float y, bool ign
 
     if ((window->flags & SDL_WINDOW_MINIMIZED) == SDL_WINDOW_MINIMIZED) {
         return;
+    }
+
+    // Make sure the position is actually in the window, otherwise we might lose focus
+    if (!(window->flags & SDL_WINDOW_MOUSE_CAPTURE)) {
+        ClampMousePositionToWindow(window, &x, &y);
     }
 
     /* If the backend sends explicit warp events, this will be taken care of if/when the pointer actually warps,
