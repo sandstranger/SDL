@@ -2783,9 +2783,14 @@ extern "C" {
  *
  * The variable can be set to the following values:
  *
- * - "0": The application is brought to the foreground when launched.
+ * - "0": The application asks to be brought to the foreground when launched.
  *   (default)
  * - "1": The application may remain in the background when launched.
+ *
+ * On macOS 14 and later, activation is cooperative: if the user has switched
+ * to another application since launching this one, macOS may leave this
+ * application in the background. Applications launched from Finder, the Dock
+ * or `open` are brought to the foreground by the system.
  *
  * This hint needs to be set before SDL_Init().
  *
@@ -2923,6 +2928,14 @@ extern "C" {
  * hint is set to "waitevent", so apps can have a minimum of activity, perhaps
  * to render an initial image to a window before the user has otherwise
  * interacted with the app.
+ *
+ * In SDL 3.6.0, the "waitevent" option has been extended: you can specify
+ * "waitevent:X" where X is the maximum time to wait in milliseconds (whereas
+ * "waitevent" is an infinite wait for events). If the timeout expires,
+ * SDL_AppIterate will be called once before going back to waiting. This
+ * allows apps to have a fast response when something happens, the ability to
+ * still perform occasional upkeep when nothing happens, and not use CPU time
+ * while otherwise waiting for input.
  *
  * On some platforms, or if you are using SDL_main instead of SDL_AppIterate,
  * this hint is ignored. When the hint can be used, it is allowed to be

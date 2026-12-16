@@ -572,20 +572,6 @@ static bool Cocoa_ShowCursor(SDL_Cursor *cursor)
     }
 }
 
-static SDL_Window *SDL_FindWindowAtPoint(const float x, const float y)
-{
-    const SDL_FPoint pt = { x, y };
-    SDL_Window *i;
-    for (i = SDL_GetVideoDevice()->windows; i; i = i->next) {
-        const SDL_FRect r = { (float)i->x, (float)i->y, (float)i->w, (float)i->h };
-        if (SDL_PointInRectFloat(&pt, &r)) {
-            return i;
-        }
-    }
-
-    return NULL;
-}
-
 static bool Cocoa_WarpMouseGlobal(float x, float y)
 {
     CGPoint point;
@@ -616,11 +602,14 @@ static bool Cocoa_WarpMouseGlobal(float x, float y)
      * other implementations' APIs. Send what's appropriate.
      */
     if (!mouse->relative_mode) {
-        SDL_Window *win = SDL_FindWindowAtPoint(x, y);
+        SDL_CocoaVideoData *videodata = (__bridge SDL_CocoaVideoData *)SDL_GetVideoDevice()->internal;
+        SDL_Window *win = Cocoa_GetWindowAtPoint(NSMakePoint(x, videodata.mainDisplayHeight - y));
         SDL_SetMouseFocus(win);
         if (win) {
+            int wx, wy;
+            SDL_RelativeToGlobalForWindow(win, win->x, win->y, &wx, &wy);
             SDL_assert(win == mouse->focus);
-            SDL_SendMouseMotion(0, win, SDL_GLOBAL_MOUSE_ID, false, x - win->x, y - win->y);
+            SDL_SendMouseMotion(0, win, SDL_GLOBAL_MOUSE_ID, false, x - wx, y - wy);
         }
     }
 
@@ -629,7 +618,9 @@ static bool Cocoa_WarpMouseGlobal(float x, float y)
 
 static bool Cocoa_WarpMouse(SDL_Window *window, float x, float y)
 {
-    return Cocoa_WarpMouseGlobal(window->x + x, window->y + y);
+    int wx, wy;
+    SDL_RelativeToGlobalForWindow(window, window->x, window->y, &wx, &wy);
+    return Cocoa_WarpMouseGlobal(wx + x, wy + y);
 }
 
 static bool Cocoa_SetRelativeMouseMode(bool enabled)
@@ -868,6 +859,18 @@ void Cocoa_HandleMouseEvent(SDL_VideoDevice *_this, NSEvent *event)
         return; // can happen when returning from fullscreen Space on shutdown
     }
 
+    if (data->seenWarp && mouse->relative_mode) {
+        CGEventRef cgevent = [event CGEvent];
+        if (cgevent) {
+            const CGPoint where = CGEventGetLocation(cgevent);
+            if ([event timestamp] < data->lastWarpTime + 0.25 &&
+                (SDL_fabs(where.x - data->lastWarpX) > 1.0 || SDL_fabs(where.y - data->lastWarpY) > 1.0)) {
+                // This is mouse motion that was queued before our warp, ignore it
+                return;
+            }
+        }
+    }
+
     seenWarp = data->seenWarp;
     data->seenWarp = NO;
 
@@ -971,6 +974,7 @@ void Cocoa_HandleMouseWarp(CGFloat x, CGFloat y)
     SDL_MouseData *data = (SDL_MouseData *)SDL_GetMouse()->internal;
     data->lastWarpX = x;
     data->lastWarpY = y;
+    data->lastWarpTime = [[NSProcessInfo processInfo] systemUptime];
     data->seenWarp = true;
 
     DLog("(%g, %g)", x, y);

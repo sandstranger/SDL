@@ -723,6 +723,15 @@ typedef enum SDL_GPUIndexElementSize
  * a format is supported before using it. However, there are a few guaranteed
  * formats.
  *
+ * Format names are described in terms of components in order of increasing
+ * memory address, or for packed formats, starting from the least significant
+ * bit. For packed formats, this is the reverse of the normal SDL and Vulkan
+ * convention. For example, SDL_GPU_TEXTUREFORMAT_B4G4R4A4_UNORM stores blue
+ * in bits 0-3 and alpha in bits 12-15, which is SDL_PIXELFORMAT_ARGB4444 and
+ * VK_FORMAT_A4R4G4B4_UNORM_PACK16. SDL_GetPixelFormatFromGPUTextureFormat()
+ * and SDL_GetGPUTextureFormatFromPixelFormat() can be used to convert between
+ * the two.
+ *
  * FIXME: Check universal support for 32-bit component formats
  *
  * For SAMPLER usage, the following formats are universally supported:
@@ -2489,10 +2498,11 @@ extern SDL_DECLSPEC SDL_GPUDevice * SDLCALL SDL_CreateGPUDeviceWithProperties(
  * feature_list is processed by SDL. When requesting API version 1.0, the
  * feature_list is ignored. Only the vulkan_10_physical_device_features and
  * the extension lists are used. When requesting API version 1.1, the
- * feature_list is scanned for feature structures introduced in Vulkan 1.1.
- * When requesting Vulkan 1.2 or higher, the feature_list is additionally
- * scanned for compound feature structs such as
- * VkPhysicalDeviceVulkan11Features. The device and instance extension lists,
+ * feature_list is scanned for VkPhysicalDeviceVulkan11Features and feature
+ * structures introduced in Vulkan 1.1. When requesting Vulkan 1.2 or higher,
+ * the feature_list is additionally scanned for
+ * VkPhysicalDeviceVulkan12Features and, for 1.3 or higher,
+ * VkPhysicalDeviceVulkan13Features. The device and instance extension lists,
  * as well as vulkan_10_physical_device_features, are always processed.
  *
  * \since This struct is available since SDL 3.4.0.
