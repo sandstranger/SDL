@@ -4189,7 +4189,8 @@ SDL_GamepadType SDL_GetGamepadTypeFromVIDPID(Uint16 vendor, Uint16 product, cons
         type = SDL_GAMEPAD_TYPE_N64;
     } else if (vendor == USB_VENDOR_NINTENDO && product == USB_PRODUCT_NINTENDO_SNES_CONTROLLER) {
         type = SDL_GAMEPAD_TYPE_SNES;
-    } else if (vendor == USB_VENDOR_NINTENDO && product == USB_PRODUCT_NINTENDO_SEGA_GENESIS_CONTROLLER) {
+    } else if ((vendor == USB_VENDOR_NINTENDO && product == USB_PRODUCT_NINTENDO_SEGA_GENESIS_CONTROLLER) ||
+               (vendor == USB_VENDOR_8BITDO && (product == USB_PRODUCT_8BITDO_M30_BT || product == USB_PRODUCT_8BITDO_M30))) {
         type = SDL_GAMEPAD_TYPE_SEGA_GENESIS;
     } else if (vendor == USB_VENDOR_NINTENDO &&
                (product == USB_PRODUCT_NINTENDO_WII_REMOTE ||
@@ -4519,7 +4520,8 @@ bool SDL_IsJoystickGameSirController(Uint16 vendor_id, Uint16 product_id)
         return false;
     }
 
-    return (product_id == USB_PRODUCT_GAMESIR_GAMEPAD_G7_PRO_8K ||
+    return (product_id == USB_PRODUCT_GAMESIR_GAMEPAD_G7_PRO ||
+            product_id == USB_PRODUCT_GAMESIR_GAMEPAD_G7_PRO_8K ||
             product_id == USB_PRODUCT_GAMESIR_GAMEPAD_TARANTULA_8K);
 }
 

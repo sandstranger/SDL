@@ -32,13 +32,8 @@
 #include <unistd.h>
 #include <linux/videodev2.h>
 
-#ifndef V4L2_PIX_FMT_RGBX32
+#ifndef V4L2_PIX_FMT_RGBX32 /* added in kernel 5.2 */
 #define V4L2_PIX_FMT_RGBX32 v4l2_fourcc('X','B','2','4')
-#endif
-#ifndef V4L2_CAP_DEVICE_CAPS
-// device_caps was added to struct v4l2_capability as of kernel 3.4.
-#define device_caps reserved[0]
-SDL_COMPILE_TIME_ASSERT(v4l2devicecaps, offsetof(struct v4l2_capability,device_caps) == offsetof(struct v4l2_capability,capabilities) + 4);
 #endif
 
 #include "../SDL_syscamera.h"

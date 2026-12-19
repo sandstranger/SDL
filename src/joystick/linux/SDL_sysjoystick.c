@@ -255,31 +255,9 @@ static bool GetSteamVirtualGamepadSlot(int fd, int *slot)
     return false;
 }
 
-static int GuessDeviceClass(int fd)
-{
-    unsigned long propbit[NBITS(INPUT_PROP_MAX)] = { 0 };
-    unsigned long evbit[NBITS(EV_MAX)] = { 0 };
-    unsigned long keybit[NBITS(KEY_MAX)] = { 0 };
-    unsigned long absbit[NBITS(ABS_MAX)] = { 0 };
-    unsigned long relbit[NBITS(REL_MAX)] = { 0 };
-
-    if ((ioctl(fd, EVIOCGBIT(0, sizeof(evbit)), evbit) < 0) ||
-        (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keybit)), keybit) < 0) ||
-        (ioctl(fd, EVIOCGBIT(EV_REL, sizeof(relbit)), relbit) < 0) ||
-        (ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(absbit)), absbit) < 0)) {
-        return 0;
-    }
-
-    /* This is a newer feature, so it's allowed to fail - if so, then the
-     * device just doesn't have any properties. */
-    (void) ioctl(fd, EVIOCGPROP(sizeof(propbit)), propbit);
-
-    return SDL_EVDEV_GuessDeviceClass(propbit, evbit, absbit, keybit, relbit);
-}
-
 static bool GuessIsJoystick(int fd)
 {
-    if (GuessDeviceClass(fd) & SDL_UDEV_DEVICE_JOYSTICK) {
+    if (SDL_EVDEV_GuessDeviceClassFromFD(fd) & SDL_UDEV_DEVICE_JOYSTICK) {
         return true;
     }
     return false;
@@ -287,7 +265,7 @@ static bool GuessIsJoystick(int fd)
 
 static bool GuessIsSensor(int fd)
 {
-    if (GuessDeviceClass(fd) & SDL_UDEV_DEVICE_ACCELEROMETER) {
+    if (SDL_EVDEV_GuessDeviceClassFromFD(fd) & SDL_UDEV_DEVICE_ACCELEROMETER) {
         return true;
     }
     return false;
@@ -1477,10 +1455,10 @@ static bool PrepareJoystickHwdata(SDL_Joystick *joystick, SDL_joylist_item *item
 
     int fd = -1, fd_sensor = -1;
     // Try read-write first, so we can do rumble
-    fd = open(item->path, O_RDWR | O_CLOEXEC, 0);
+    fd = SDL_EVDEV_OpenInput(item->path, O_RDWR);
     if (fd < 0) {
         // Try read-only again, at least we'll get events in this case
-        fd = open(item->path, O_RDONLY | O_CLOEXEC, 0);
+        fd = SDL_EVDEV_OpenInput(item->path, O_RDONLY);
     }
     if (fd < 0) {
         return SDL_SetError("Unable to open %s", item->path);
@@ -1499,12 +1477,6 @@ static bool PrepareJoystickHwdata(SDL_Joystick *joystick, SDL_joylist_item *item
             close(fd_sensor);
         }
         return false;
-    }
-
-    // Set the joystick to non-blocking read mode
-    fcntl(fd, F_SETFL, O_NONBLOCK);
-    if (fd_sensor >= 0) {
-        fcntl(fd_sensor, F_SETFL, O_NONBLOCK);
     }
 
     // Get the number of buttons and axes on the joystick
@@ -1660,7 +1632,7 @@ static bool LINUX_JoystickRumble(SDL_Joystick *joystick, Uint16 low_frequency_ru
     event.type = EV_FF;
     event.code = joystick->hwdata->effect.id;
     event.value = 1;
-    if (write(joystick->hwdata->fd, &event, sizeof(event)) < 0) {
+    if (!SDL_EVDEV_WriteEvent(joystick->hwdata->fd, &event)) {
         return SDL_SetError("Couldn't start rumble effect: %s", strerror(errno));
     }
     return true;
@@ -1681,11 +1653,10 @@ static bool LINUX_JoystickSetSensorsEnabled(SDL_Joystick *joystick, bool enabled
         if (!joystick->hwdata->item_sensor) {
             return SDL_SetError("Sensors unplugged.");
         }
-        joystick->hwdata->fd_sensor = open(joystick->hwdata->item_sensor->path, O_RDONLY | O_CLOEXEC, 0);
+        joystick->hwdata->fd_sensor = SDL_EVDEV_OpenInput(joystick->hwdata->item_sensor->path, O_RDONLY);
         if (joystick->hwdata->fd_sensor < 0) {
             return SDL_SetError("Couldn't open sensor file %s.", joystick->hwdata->item_sensor->path);
         }
-        fcntl(joystick->hwdata->fd_sensor, F_SETFL, O_NONBLOCK);
     } else {
         SDL_assert(joystick->hwdata->fd_sensor >= 0);
         close(joystick->hwdata->fd_sensor);

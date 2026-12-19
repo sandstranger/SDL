@@ -157,9 +157,6 @@ static VideoBootStrap *bootstrap[] = {
 #ifdef SDL_VIDEO_DRIVER_DOSVESA
     &DOSVESA_bootstrap,
 #endif
-#ifdef SDL_VIDEO_DRIVER_OPENVR
-    &OPENVR_bootstrap,
-#endif
     NULL
 };
 
@@ -262,6 +259,8 @@ static void SDL_UpdateWindowHierarchy(SDL_Window *window, SDL_Window *parent)
             window->parent->first_child = window->next_sibling;
         }
 
+        window->prev_sibling = NULL;
+        window->next_sibling = NULL;
         window->parent = NULL;
     }
 
@@ -299,11 +298,6 @@ static Uint32 SDL_DefaultGraphicsBackends(SDL_VideoDevice *_this)
 #if defined(SDL_VIDEO_METAL) && (TARGET_OS_MACCATALYST || defined(SDL_PLATFORM_MACOS) || defined(SDL_PLATFORM_IOS))
     if (_this->Metal_CreateView) {
         return SDL_WINDOW_METAL;
-    }
-#endif
-#if defined(SDL_VIDEO_OPENGL) && defined(SDL_VIDEO_DRIVER_OPENVR)
-    if (SDL_strcmp(_this->name, "openvr") == 0) {
-        return SDL_WINDOW_OPENGL;
     }
 #endif
 #ifdef SDL_VIDEO_DRIVER_RPI

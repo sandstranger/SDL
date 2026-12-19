@@ -75,7 +75,7 @@ public class SDLActivity extends AppCompatActivity implements View.OnSystemUiVis
     public static boolean useStandardSDLInput = false;
     protected boolean gameResourcesFound = true;
     private static final int SDL_MINOR_VERSION = 5;
-    private static final int SDL_MICRO_VERSION = 0;
+    private static final int SDL_MICRO_VERSION = 3;
 /*
     // Display InputType.SOURCE/CLASS of events and devices
     //
@@ -388,6 +388,7 @@ public class SDLActivity extends AppCompatActivity implements View.OnSystemUiVis
         mSDLThread = null;
         mIsResumedCalled = false;
         mHasFocus = true;
+        mBackKeyTrapEnabled = false;
         mNextNativeState = NativeState.INIT;
         mCurrentNativeState = NativeState.INIT;
     }

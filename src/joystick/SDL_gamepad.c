@@ -702,7 +702,7 @@ static void PopMappingChangeTracking(void)
     SDL_free(tracker);
 }
 
-static void SDL_AppendTypeAndFaceToMappingString(SDL_GUID guid, const char *name, char *mapping_string, size_t mapping_string_len)
+static void SDL_AppendTypeAndFaceToMappingString(SDL_GUID guid, char *mapping_string, size_t mapping_string_len)
 {
     // Make sure the mapping ends with a comma
     size_t length = SDL_strlen(mapping_string);
@@ -714,18 +714,17 @@ static void SDL_AppendTypeAndFaceToMappingString(SDL_GUID guid, const char *name
     if (!SDL_GetGamepadTypeFromMappingString(mapping_string, &type)) {
         Uint16 vendor, product;
         SDL_GetJoystickGUIDInfo(guid, &vendor, &product, NULL, NULL);
-        if (!name &&
-            ((vendor == 0 && product == 0) ||
-             (vendor == USB_VENDOR_NINTENDO &&
-              (product == USB_PRODUCT_NINTENDO_SWITCH_JOYCON_RIGHT ||
-               product == USB_PRODUCT_NINTENDO_SWITCH2_JOYCON_RIGHT ||
-               product == USB_PRODUCT_NINTENDO_SWITCH_JOYCON_GRIP)))) {
+        if ((vendor == 0 && product == 0) ||
+            (vendor == USB_VENDOR_NINTENDO &&
+             (product == USB_PRODUCT_NINTENDO_SWITCH_JOYCON_RIGHT ||
+              product == USB_PRODUCT_NINTENDO_SWITCH2_JOYCON_RIGHT ||
+              product == USB_PRODUCT_NINTENDO_SWITCH_JOYCON_GRIP))) {
             // The type of these controllers depends on the joystick name,
             // so don't set it universally for this mapping.
             return;
         }
 
-        type = SDL_GetGamepadTypeFromGUID(guid, name);
+        type = SDL_GetGamepadTypeFromGUID(guid, NULL);
         if (type != SDL_GAMEPAD_TYPE_UNKNOWN && type != SDL_GAMEPAD_TYPE_STANDARD) {
             SDL_strlcat(mapping_string, SDL_GAMEPAD_TYPE_FIELD, mapping_string_len);
             SDL_strlcat(mapping_string, SDL_GetGamepadStringForType(type), mapping_string_len);
@@ -808,7 +807,7 @@ static GamepadMapping_t *SDL_CreateMappingForAndroidGamepad(SDL_GUID guid)
                     SDL_strlcat(mapping_string, "Nintendo Switch Joy-Con (R),a:b1,b:b2,guide:b5,leftshoulder:b9,leftstick:b8,leftx:a1~,lefty:a0,rightshoulder:b15,start:b6,x:b0,y:b3,paddle1:b10,paddle3:b16,", sizeof(mapping_string));
                 }
             }
-            SDL_AppendTypeAndFaceToMappingString(guid, NULL, mapping_string, sizeof(mapping_string));
+            SDL_AppendTypeAndFaceToMappingString(guid, mapping_string, sizeof(mapping_string));
         }
     } else {
         button_mask = SDL_Swap16LE(*(Uint16 *)(&guid.data[sizeof(guid.data) - 4]));
@@ -894,7 +893,7 @@ static GamepadMapping_t *SDL_CreateMappingForAndroidGamepad(SDL_GUID guid)
         if (axis_mask & (1 << SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
             SDL_strlcat(mapping_string, "righttrigger:a5,", sizeof(mapping_string));
         }
-        SDL_AppendTypeAndFaceToMappingString(guid, NULL, mapping_string, sizeof(mapping_string));
+        SDL_AppendTypeAndFaceToMappingString(guid, mapping_string, sizeof(mapping_string));
     }
     return SDL_PrivateAddMappingForGUID(guid, mapping_string, &existing, SDL_GAMEPAD_MAPPING_PRIORITY_DEFAULT);
 }
@@ -1444,17 +1443,26 @@ static GamepadMapping_t *SDL_CreateMappingForHIDAPIGamepad(SDL_GUID guid)
             /* The Wireless HORIPad for Steam has QAM, Steam, Capsense L/R Sticks, 2 rear buttons, and 2 misc buttons */
             SDL_strlcat(mapping_string, "paddle1:b13,paddle2:b12,paddle3:b15,paddle4:b14,misc1:b11,type:steam,", sizeof(mapping_string));
         } else if (SDL_IsJoystickFlydigiController(vendor, product)) {
-            SDL_strlcat(mapping_string, "paddle1:b11,paddle2:b12,paddle3:b13,paddle4:b14,", sizeof(mapping_string));
-            if (guid.data[15] >= SDL_FLYDIGI_VADER2) {
-                // Vader series of controllers have C/Z buttons
-                SDL_strlcat(mapping_string, "misc2:b15,misc3:b16,", sizeof(mapping_string));
-                if (guid.data[15] == SDL_FLYDIGI_VADER5_PRO) {
-                    // Vader 5 has additional shoulder macro buttons and a circle button
-                    SDL_strlcat(mapping_string, "misc4:b17,misc5:b18,misc6:b19", sizeof(mapping_string));
+            if (guid.data[15] == SDL_FLYDIGI_DIREWOLF_3) {
+                // The Direwolf 3 has M1 on the left and M2 on the right (according to #16700)
+                SDL_strlcat(mapping_string, "paddle1:b12,paddle2:b11,", sizeof(mapping_string));
+            } else if (guid.data[15] >= SDL_FLYDIGI_DIREWOLF_2) {
+                // The Direwolf controllers have a single set of back paddles
+                SDL_strlcat(mapping_string, "paddle1:b11,paddle2:b12,", sizeof(mapping_string));
+            } else {
+                // The Vader and Apex controllers have two sets of back paddles
+                SDL_strlcat(mapping_string, "paddle1:b11,paddle2:b12,paddle3:b13,paddle4:b14,", sizeof(mapping_string));
+                if (guid.data[15] >= SDL_FLYDIGI_VADER2) {
+                    // Vader series of controllers have C/Z buttons
+                    SDL_strlcat(mapping_string, "misc2:b15,misc3:b16,", sizeof(mapping_string));
+                    if (guid.data[15] == SDL_FLYDIGI_VADER5_PRO) {
+                        // Vader 5 has additional shoulder macro buttons and a circle button
+                        SDL_strlcat(mapping_string, "misc4:b17,misc5:b18,misc6:b19", sizeof(mapping_string));
+                    }
+                } else if (guid.data[15] == SDL_FLYDIGI_APEX5 || guid.data[15] == SDL_FLYDIGI_APEX6) {
+                    // Apex 5 and Apex 6 have additional shoulder macro buttons
+                    SDL_strlcat(mapping_string, "misc2:b15,misc3:b16,", sizeof(mapping_string));
                 }
-            } else if (guid.data[15] == SDL_FLYDIGI_APEX5 || guid.data[15] == SDL_FLYDIGI_APEX6) {
-                // Apex 5 and Apex 6 have additional shoulder macro buttons
-                SDL_strlcat(mapping_string, "misc2:b15,misc3:b16,", sizeof(mapping_string));
             }
         } else if (SDL_IsJoystickGameSirController(vendor, product) &&
                    SDL_GetJoystickGUIDBus(guid) == SDL_HARDWARE_BUS_USB) {
@@ -1463,7 +1471,9 @@ static GamepadMapping_t *SDL_CreateMappingForHIDAPIGamepad(SDL_GUID guid)
             if (product == USB_PRODUCT_GAMESIR_GAMEPAD_TARANTULA_8K) {
                 SDL_strlcat(mapping_string, "misc2:b16,misc3:b17,misc4:b18,misc5:b19,misc6:b20,", sizeof(mapping_string));
             }
-        } else if (vendor == USB_VENDOR_8BITDO && product == USB_PRODUCT_8BITDO_ULTIMATE2_WIRELESS) {
+        } else if (vendor == USB_VENDOR_8BITDO &&
+                   (product == USB_PRODUCT_8BITDO_ULTIMATE2_WIRELESS ||
+                    product == USB_PRODUCT_8BITDO_ULTIMATE3C_PLUS)) {
             SDL_strlcat(mapping_string, "paddle1:b12,paddle2:b11,paddle3:b14,paddle4:b13,", sizeof(mapping_string));
         } else if (vendor == USB_VENDOR_8BITDO &&
                    (product == USB_PRODUCT_8BITDO_ULTIMATE2C_WIRED ||
@@ -1503,7 +1513,7 @@ static GamepadMapping_t *SDL_CreateMappingForHIDAPIGamepad(SDL_GUID guid)
         }
     }
 
-    SDL_AppendTypeAndFaceToMappingString(guid, NULL, mapping_string, sizeof(mapping_string));
+    SDL_AppendTypeAndFaceToMappingString(guid, mapping_string, sizeof(mapping_string));
 
     return SDL_PrivateAddMappingForGUID(guid, mapping_string, &existing, SDL_GAMEPAD_MAPPING_PRIORITY_DEFAULT);
 }
@@ -1717,10 +1727,6 @@ SDL_GamepadType SDL_GetGamepadTypeFromString(const char *str)
 
     if (!str || str[0] == '\0') {
         return SDL_GAMEPAD_TYPE_UNKNOWN;
-    }
-
-    if (*str == '+' || *str == '-') {
-        ++str;
     }
 
     // check aliases
@@ -2594,7 +2600,7 @@ static GamepadMapping_t *SDL_PrivateGenerateAutomaticGamepadMapping(const char *
     SDL_PrivateAppendToMappingString(mapping, sizeof(mapping), "righttrigger", &raw_map->righttrigger);
     SDL_PrivateAppendToMappingString(mapping, sizeof(mapping), "touchpad", &raw_map->touchpad);
 
-    SDL_AppendTypeAndFaceToMappingString(guid, name, mapping, sizeof(mapping));
+    SDL_AppendTypeAndFaceToMappingString(guid, mapping, sizeof(mapping));
 
     return SDL_PrivateAddMappingForGUID(guid, mapping, &existing, SDL_GAMEPAD_MAPPING_PRIORITY_DEFAULT);
 }
