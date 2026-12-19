@@ -388,7 +388,6 @@ public class SDLActivity extends AppCompatActivity implements View.OnSystemUiVis
         mSDLThread = null;
         mIsResumedCalled = false;
         mHasFocus = true;
-        mBackKeyTrapEnabled = false;
         mNextNativeState = NativeState.INIT;
         mCurrentNativeState = NativeState.INIT;
     }
