@@ -3587,6 +3587,9 @@ extern SDL_DECLSPEC void SDLCALL SDL_EGL_SetAttributeCallbacks(SDL_EGLAttribArra
 /**
  * Set the swap interval for the current OpenGL context.
  *
+ * The swap interval only affects buffer swaps, so it has no effect on
+ * single-buffered contexts (SDL_GL_DOUBLEBUFFER set to 0).
+ *
  * Some systems allow specifying -1 for the interval, to enable adaptive
  * vsync. Adaptive vsync works the same as vsync, but if you've already missed
  * the vertical retrace for a given frame, it swaps buffers immediately, which
