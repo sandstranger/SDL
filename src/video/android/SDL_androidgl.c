@@ -73,23 +73,21 @@ bool Android_GLES_SwapWindow(SDL_VideoDevice *_this, SDL_Window *window)
 
     /*_this->egl_data->eglWaitNative(EGL_CORE_NATIVE_ENGINE);
     _this->egl_data->eglWaitGL();*/
-    result = SDL_EGL_SwapBuffers(_this, window->internal->egl_surface);
+    result = _this->egl_data->eglSwapBuffers(_this->egl_data->egl_display, window->internal->egl_surface) ? true : false;
 
-    if (!result){
-        static PFNEGLGETERRORPROC p_eglGetError = NULL;
-        if (!p_eglGetError)
-        {
-            p_eglGetError = (PFNEGLGETERRORPROC) SDL_EGL_GetProcAddress("eglGetError");
-        }
-        if (p_eglGetError && p_eglGetError() != EGL_BAD_SURFACE)
-        {
-            return result;
-        }
-        SDL_GLContext context = SDL_GL_GetCurrentContext();
-        if (context != NULL)
-        {
-            SDL_GL_MakeCurrent(window, NULL);
-            SDL_GL_MakeCurrent(window, context);
+    if (!result) {
+        // Asked once: eglGetError resets it, and SDL_EGL_SwapBuffers takes it for its message. Every way out of here
+        // unlocks the activity mutex: kept locked by the thread that swaps, it stops the event pump and the activity.
+        const EGLint error = _this->egl_data->eglGetError();
+        SDL_EGL_SetErrorEx("unable to show color buffer in an OS-native window", "eglSwapBuffers", error);
+
+        // The surface is gone (made again under the window): the context made current on the window's new one
+        if (error == EGL_BAD_SURFACE) {
+            SDL_GLContext context = SDL_GL_GetCurrentContext();
+            if (context != NULL) {
+                SDL_GL_MakeCurrent(window, NULL);
+                SDL_GL_MakeCurrent(window, context);
+            }
         }
     }
 
